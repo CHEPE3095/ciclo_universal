@@ -1,0 +1,1679 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tienda Ciclo Universal</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600;700&display=swap');
+        body { font-family: 'Poppins', sans-serif; }
+        .glass { background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); }
+        .modal-overlay { background: rgba(0,0,0,0.5); position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 1000; display: flex; align-items: center; justify-content: center; }
+    </style>
+</head>
+<body class="bg-gray-50">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        function Tienda() {
+            const API_BASE = "http://localhost:3001";
+            const [productos, setProductos] = useState([]);
+            const [carrito, setCarrito] = useState([]);
+            const [busqueda, setBusqueda] = useState("");
+            const [usuario, setUsuario] = useState(JSON.parse(localStorage.getItem("cliente_sesion")));
+            const [vista, setVista] = useState("inicio"); // inicio, tienda, carrito, login, registro, perfil, pedidos, admin
+            const [chatAbierto, setChatAbierto] = useState(false);
+            const [mensajeIA, setMensajeIA] = useState("");
+            const [chatHistory, setChatHistory] = useState([]);
+            const [categorias, setCategorias] = useState([]);
+            const [categoriaActiva, setCategoriaActiva] = useState(null);
+            const [categoriaInicioActiva, setCategoriaInicioActiva] = useState(null);
+            const [secciones, setSecciones] = useState([]);
+            const [adminTab, setAdminTab] = useState("productos");
+            const [seccionesAdmin, setSeccionesAdmin] = useState([]);
+            const [tiendaLimite, setTiendaLimite] = useState(12);
+            const tiendaSearchRef = useRef(null);
+            const [vistaAnterior, setVistaAnterior] = useState("inicio");
+            const [productoDetalle, setProductoDetalle] = useState(null);
+            const [precioDetalle, setPrecioDetalle] = useState(null);
+            const [etiquetaDetalle, setEtiquetaDetalle] = useState(null);
+            const [cantidadDetalle, setCantidadDetalle] = useState(1);
+            
+            // Checkout State
+            const [metodoPago, setMetodoPago] = useState("tarjeta");
+            const [direccionEnvio, setDireccionEnvio] = useState(usuario?.direccion || "");
+            const [emailFacturacion, setEmailFacturacion] = useState(usuario?.email || "");
+            const [pasarelaAbierta, setPasarelaAbierta] = useState(false);
+
+            // Mis Pedidos State
+            const [misPedidos, setMisPedidos] = useState([]);
+
+            const cargarProductos = () => {
+                fetch(`${API_BASE}/tienda/productos`)
+                    .then(res => res.json())
+                    .then(data => setProductos(data));
+            };
+
+            const cargarCategorias = () => {
+                fetch(`${API_BASE}/tienda/categorias`)
+                    .then(res => res.json())
+                    .then(data => setCategorias(data));
+            };
+
+            const cargarSecciones = () => {
+                fetch(`${API_BASE}/tienda/secciones`)
+                    .then(res => res.json())
+                    .then(data => setSecciones(data));
+            };
+
+            const cargarSeccionesAdmin = async () => {
+                if (!usuario || usuario.rol !== "admin") return;
+                try {
+                    const res = await fetch(`${API_BASE}/tienda/admin/secciones`, {
+                        headers: { "x-admin-id": usuario.id_cliente }
+                    });
+                    const data = await res.json();
+                    setSeccionesAdmin(data);
+                } catch (err) {
+                    console.error("Error cargando secciones admin:", err);
+                }
+            };
+
+            useEffect(() => {
+                cargarProductos();
+                cargarCategorias();
+                cargarSecciones();
+                
+                if (usuario) {
+                    cargarMisPedidos();
+                    setEmailFacturacion(usuario.email || "");
+                    setDireccionEnvio(usuario.direccion || "");
+                }
+            }, [usuario]);
+
+            useEffect(() => {
+                if (vista === "admin") {
+                    cargarSeccionesAdmin();
+                }
+            }, [vista, usuario]);
+
+            useEffect(() => {
+                if (vista !== "tienda") return;
+                const cats = secciones.filter(s => s.visible === 1 && s.es_categoria === 1 && (s.items || []).length > 0);
+                if (categoriaInicioActiva === null && cats.length > 0) {
+                    setCategoriaInicioActiva(cats[0].id_seccion);
+                }
+                setTiendaLimite(12);
+            }, [vista, secciones]);
+
+            useEffect(() => {
+                if (vista !== "tienda") return;
+                setTimeout(() => {
+                    if (tiendaSearchRef.current) tiendaSearchRef.current.focus();
+                }, 0);
+            }, [vista]);
+
+            const obtenerSugerenciasBusqueda = () => {
+                const q = busqueda.trim().toLowerCase();
+                if (!q) return [];
+                const cats = secciones.filter(s => s.visible === 1 && s.es_categoria === 1 && (s.items || []).length > 0);
+                const vistos = new Set();
+                const out = [];
+                for (const sec of cats) {
+                    for (const it of (sec.items || [])) {
+                        const nombre = (it.nombre || "").toLowerCase();
+                        if (!nombre.includes(q)) continue;
+                        if (vistos.has(it.id_producto)) continue;
+                        vistos.add(it.id_producto);
+                        out.push({ id_producto: it.id_producto, nombre: it.nombre, seccion: sec.nombre });
+                        if (out.length >= 5) return out;
+                    }
+                }
+                return out;
+            };
+
+            const obtenerResultadosBusquedaGlobal = () => {
+                const q = busqueda.trim().toLowerCase();
+                if (!q) return [];
+                const cats = secciones.filter(s => s.visible === 1 && s.es_categoria === 1 && (s.items || []).length > 0);
+                const vistos = new Set();
+                const all = [];
+                for (const sec of cats) {
+                    for (const it of (sec.items || [])) {
+                        const nombre = (it.nombre || "").toLowerCase();
+                        if (!nombre.includes(q)) continue;
+                        if (vistos.has(it.id_producto)) continue;
+                        vistos.add(it.id_producto);
+                        all.push({ ...it, _categoria: sec.nombre });
+                    }
+                }
+                return all;
+            };
+
+            const cargarMisPedidos = async () => {
+                if (!usuario) return;
+                try {
+                    const res = await fetch(`${API_BASE}/clientes/${usuario.id_cliente}/pedidos`);
+                    const data = await res.json();
+                    setMisPedidos(data);
+                } catch (error) {
+                    console.error("Error cargando pedidos:", error);
+                }
+            };
+
+            const cancelarMiPedido = async (id) => {
+                if (!window.confirm("¿Seguro que quieres cancelar este pedido?")) return;
+                try {
+                    const res = await fetch(`${API_BASE}/pedidos/${id}`, {
+                        method: "PUT",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ estado: "cancelado" })
+                    });
+                    if (res.ok) {
+                        alert("Pedido cancelado");
+                        cargarMisPedidos();
+                    }
+                } catch (error) {
+                    alert("Error al cancelar");
+                }
+            };
+
+            const cerrarSesion = () => {
+                localStorage.removeItem("cliente_sesion");
+                setUsuario(null);
+                setVista("inicio");
+                alert("Sesión cerrada correctamente");
+            };
+
+            const agregarAlCarrito = (p) => {
+                const existe = carrito.find(item => item.id_producto === p.id_producto);
+                if (existe) {
+                    if (existe.cantidad >= p.stock) {
+                        alert("No hay más stock disponible de este producto");
+                        return;
+                    }
+                    setCarrito(carrito.map(item => 
+                        item.id_producto === p.id_producto ? { ...item, cantidad: item.cantidad + 1 } : item
+                    ));
+                } else {
+                    if (p.stock <= 0) {
+                        alert("Producto agotado");
+                        return;
+                    }
+                    setCarrito([...carrito, { ...p, cantidad: 1 }]);
+                }
+            };
+
+            const agregarAlCarritoConCantidad = (p, cantidad) => {
+                const qty = Number(cantidad || 1);
+                if (!Number.isFinite(qty) || qty < 1) return;
+                if (qty > p.stock) {
+                    alert(`Lo sentimos, solo quedan ${p.stock} unidades disponibles.`);
+                    return;
+                }
+
+                const existe = carrito.find(item => item.id_producto === p.id_producto);
+                if (existe) {
+                    const nueva = existe.cantidad + qty;
+                    if (nueva > p.stock) {
+                        alert(`Lo sentimos, solo quedan ${p.stock} unidades disponibles.`);
+                        return;
+                    }
+                    setCarrito(carrito.map(item => 
+                        item.id_producto === p.id_producto ? { ...item, cantidad: nueva } : item
+                    ));
+                } else {
+                    setCarrito([...carrito, { ...p, cantidad: qty }]);
+                }
+            };
+
+            const abrirProducto = (idProducto, opts = {}) => {
+                const prod = productos.find(p => p.id_producto === idProducto);
+                if (!prod) {
+                    alert("Producto no disponible");
+                    return;
+                }
+                setVistaAnterior(vista);
+                setProductoDetalle(prod);
+                setPrecioDetalle(typeof opts.precio === "number" ? opts.precio : null);
+                setEtiquetaDetalle(opts.etiqueta || null);
+                setCantidadDetalle(1);
+                setVista("producto");
+            };
+
+            const actualizarCantidad = (id, nuevaCantidad) => {
+                if (nuevaCantidad < 1) {
+                    setCarrito(carrito.filter(i => i.id_producto !== id));
+                    return;
+                }
+
+                const productoOriginal = productos.find(p => p.id_producto === id);
+                if (nuevaCantidad > productoOriginal.stock) {
+                    alert(`Lo sentimos, solo quedan ${productoOriginal.stock} unidades disponibles.`);
+                    return;
+                }
+
+                setCarrito(carrito.map(item => 
+                    item.id_producto === id ? { ...item, cantidad: parseInt(nuevaCantidad) } : item
+                ));
+            };
+
+            const totalCarrito = carrito.reduce((acc, item) => acc + (item.precio * item.cantidad), 0);
+
+            const iniciarCheckout = () => {
+                if (!usuario) {
+                    setVista("login");
+                    return;
+                }
+                setVista("carrito"); 
+                setPasarelaAbierta(true);
+            };
+
+            const finalizarCompraSimulada = async (e) => {
+                e.preventDefault();
+                
+                const pedido = {
+                    id_cliente: usuario.id_cliente,
+                    total: totalCarrito,
+                    metodo_pago: metodoPago,
+                    direccion: direccionEnvio,
+                    email_facturacion: emailFacturacion,
+                    items: carrito.map(i => ({
+                        id_producto: i.id_producto,
+                        precio: i.precio,
+                        cantidad: i.cantidad,
+                        subtotal: i.precio * i.cantidad
+                    }))
+                };
+
+                const res = await fetch(`${API_BASE}/pedidos`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(pedido)
+                });
+
+                if (res.ok) {
+                    alert("💳 ¡Pago Procesado con Éxito!\nGracias por tu compra. Tu pedido ya está en camino.");
+                    setCarrito([]);
+                    setPasarelaAbierta(false);
+                    setVista("pedidos");
+                    cargarMisPedidos();
+                    
+                    const nuevoUsuario = { ...usuario, direccion: direccionEnvio };
+                    setUsuario(nuevoUsuario);
+                    localStorage.setItem("cliente_sesion", JSON.stringify(nuevoUsuario));
+                }
+            };
+
+            const actualizarPerfil = async (e) => {
+                e.preventDefault();
+                const datos = {
+                    nombre: e.target.nombre.value,
+                    email: e.target.email.value,
+                    telefono: e.target.telefono.value,
+                    direccion: e.target.direccion.value
+                };
+
+                const res = await fetch(`${API_BASE}/clientes/perfil/${usuario.id_cliente}`, {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(datos)
+                });
+
+                if (res.ok) {
+                    const nuevoUsuario = { ...usuario, ...datos };
+                    setUsuario(nuevoUsuario);
+                    localStorage.setItem("cliente_sesion", JSON.stringify(nuevoUsuario));
+                    alert("Perfil actualizado correctamente");
+                    setVista("inicio");
+                }
+            };
+
+            const actualizarProductoWeb = async (producto, nuevaUrl, nuevaDesc) => {
+                try {
+                    const res = await fetch(`${API_BASE}/tienda/admin/productos/${producto.id_producto}`, {
+                        method: "PUT",
+                        headers: { 
+                            "Content-Type": "application/json",
+                            "x-admin-id": usuario?.id_cliente
+                        },
+                        body: JSON.stringify({
+                            imagen_url: nuevaUrl,
+                            tienda_descripcion: nuevaDesc
+                        })
+                    });
+                    if (res.ok) {
+                        alert("Cambios guardados correctamente");
+                        cargarProductos();
+                        cargarSecciones();
+                    } else {
+                        alert("Error al actualizar");
+                    }
+                } catch (err) {
+                    console.error("Error actualizando producto:", err);
+                }
+            };
+
+            const crearSeccion = async () => {
+                const nombre = document.getElementById("nueva-seccion-nombre")?.value || "";
+                const slug = document.getElementById("nueva-seccion-slug")?.value || "";
+                const tipo = document.getElementById("nueva-seccion-tipo")?.value || "carrusel";
+                const orden = document.getElementById("nueva-seccion-orden")?.value || "0";
+                const visible = document.getElementById("nueva-seccion-visible")?.checked ? true : false;
+                const es_categoria = document.getElementById("nueva-seccion-es-categoria")?.checked ? true : false;
+
+                if (!nombre.trim() || !slug.trim()) {
+                    alert("Nombre y slug son obligatorios");
+                    return;
+                }
+
+                try {
+                    const res = await fetch(`${API_BASE}/tienda/admin/secciones`, {
+                        method: "POST",
+                        headers: { 
+                            "Content-Type": "application/json",
+                            "x-admin-id": usuario?.id_cliente
+                        },
+                        body: JSON.stringify({ nombre, slug, tipo, orden, visible, es_categoria })
+                    });
+                    if (res.ok) {
+                        alert("Sección creada");
+                        document.getElementById("nueva-seccion-nombre").value = "";
+                        document.getElementById("nueva-seccion-slug").value = "";
+                        document.getElementById("nueva-seccion-orden").value = "0";
+                        document.getElementById("nueva-seccion-visible").checked = true;
+                        document.getElementById("nueva-seccion-es-categoria").checked = false;
+                        await cargarSeccionesAdmin();
+                        cargarSecciones();
+                    } else {
+                        alert("Error al crear sección");
+                    }
+                } catch (err) {
+                    console.error(err);
+                    alert("Error al crear sección");
+                }
+            };
+
+            const guardarSeccion = async (seccion) => {
+                try {
+                    const nombre = document.getElementById(`sec-nombre-${seccion.id_seccion}`)?.value || seccion.nombre;
+                    const tipo = document.getElementById(`sec-tipo-${seccion.id_seccion}`)?.value || seccion.tipo;
+                    const orden = document.getElementById(`sec-orden-${seccion.id_seccion}`)?.value || seccion.orden;
+                    const visible = document.getElementById(`sec-visible-${seccion.id_seccion}`)?.checked ? true : false;
+                    const es_categoria = document.getElementById(`sec-cat-${seccion.id_seccion}`)?.checked ? true : false;
+
+                    const res = await fetch(`${API_BASE}/tienda/admin/secciones/${seccion.id_seccion}`, {
+                        method: "PUT",
+                        headers: { 
+                            "Content-Type": "application/json",
+                            "x-admin-id": usuario?.id_cliente
+                        },
+                        body: JSON.stringify({ nombre, tipo, orden, visible, es_categoria })
+                    });
+                    if (res.ok) {
+                        alert("Sección actualizada");
+                        await cargarSeccionesAdmin();
+                        cargarSecciones();
+                    } else {
+                        alert("Error al actualizar sección");
+                    }
+                } catch (err) {
+                    console.error(err);
+                    alert("Error al actualizar sección");
+                }
+            };
+
+            const agregarProductoASeccion = async (seccionId) => {
+                const idProducto = document.getElementById(`add-prod-${seccionId}`)?.value;
+                const orden = document.getElementById(`add-orden-${seccionId}`)?.value || "0";
+                const etiqueta = document.getElementById(`add-etiqueta-${seccionId}`)?.value || "";
+                const precioOferta = document.getElementById(`add-oferta-${seccionId}`)?.value || "";
+
+                if (!idProducto) {
+                    alert("Selecciona un producto");
+                    return;
+                }
+
+                try {
+                    const res = await fetch(`${API_BASE}/tienda/admin/secciones/${seccionId}/items`, {
+                        method: "POST",
+                        headers: { 
+                            "Content-Type": "application/json",
+                            "x-admin-id": usuario?.id_cliente
+                        },
+                        body: JSON.stringify({ 
+                            id_producto: Number(idProducto),
+                            orden: Number(orden),
+                            etiqueta: etiqueta || null,
+                            precio_oferta: precioOferta ? Number(precioOferta) : null
+                        })
+                    });
+                    if (res.ok) {
+                        alert("Producto agregado a la sección");
+                        document.getElementById(`add-etiqueta-${seccionId}`).value = "";
+                        document.getElementById(`add-oferta-${seccionId}`).value = "";
+                        document.getElementById(`add-orden-${seccionId}`).value = "0";
+                        await cargarSeccionesAdmin();
+                        cargarSecciones();
+                    } else {
+                        alert("Error al agregar producto");
+                    }
+                } catch (err) {
+                    console.error(err);
+                    alert("Error al agregar producto");
+                }
+            };
+
+            const guardarItemSeccion = async (item) => {
+                const orden = document.getElementById(`item-orden-${item.id_item}`)?.value || item.orden || "0";
+                const etiqueta = document.getElementById(`item-etiqueta-${item.id_item}`)?.value || "";
+                const oferta = document.getElementById(`item-oferta-${item.id_item}`)?.value || "";
+                try {
+                    const res = await fetch(`${API_BASE}/tienda/admin/items/${item.id_item}`, {
+                        method: "PUT",
+                        headers: { 
+                            "Content-Type": "application/json",
+                            "x-admin-id": usuario?.id_cliente
+                        },
+                        body: JSON.stringify({ 
+                            orden: Number(orden),
+                            etiqueta: etiqueta || null,
+                            precio_oferta: oferta ? Number(oferta) : null
+                        })
+                    });
+                    if (res.ok) {
+                        alert("Item actualizado");
+                        await cargarSeccionesAdmin();
+                        cargarSecciones();
+                    } else {
+                        alert("Error al actualizar item");
+                    }
+                } catch (err) {
+                    console.error(err);
+                    alert("Error al actualizar item");
+                }
+            };
+
+            const eliminarItemSeccion = async (idItem) => {
+                if (!window.confirm("¿Eliminar este producto de la sección?")) return;
+                try {
+                    const res = await fetch(`${API_BASE}/tienda/admin/items/${idItem}`, {
+                        method: "DELETE",
+                        headers: { "x-admin-id": usuario?.id_cliente }
+                    });
+                    if (res.ok) {
+                        await cargarSeccionesAdmin();
+                        cargarSecciones();
+                    } else {
+                        alert("Error al eliminar");
+                    }
+                } catch (err) {
+                    console.error(err);
+                    alert("Error al eliminar");
+                }
+            };
+
+            const enviarChat = async (e) => {
+                e.preventDefault();
+                if (!mensajeIA.trim()) return;
+                
+                const msg = mensajeIA;
+                setMensajeIA("");
+                setChatHistory(prev => [...prev, { role: "user", text: msg }]);
+
+                const res = await fetch(`${API_BASE}/ia/consultar`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ 
+                        mensaje: msg,
+                        modo: "cliente",
+                        id_cliente: usuario?.id_cliente 
+                    })
+                });
+                const data = await res.json();
+                setChatHistory(prev => [...prev, { role: "ai", text: data.respuesta }]);
+            };
+
+            return (
+                <div className="min-h-screen">
+                    {/* NAVBAR */}
+                    <nav className="glass sticky top-0 z-50 border-b border-gray-200 px-4 py-3">
+                        <div className="max-w-6xl mx-auto flex justify-between items-center">
+                            <h1 className="text-2xl font-bold text-green-600 cursor-pointer" onClick={() => { setVista("inicio"); setCategoriaActiva(null); setCategoriaInicioActiva(null); }}>
+                                <i className="fas fa-bicycle mr-2"></i>Ciclo Universal
+                            </h1>
+                            <div className="flex gap-6 items-center text-sm md:text-base">
+                                <button onClick={() => { setVista("inicio"); setCategoriaActiva(null); setCategoriaInicioActiva(null); }} className="hover:text-green-600 font-medium">Inicio</button>
+                                <button onClick={() => setVista("tienda")} className="hover:text-green-600 font-medium">Categorías</button>
+                                <button onClick={() => setVista("carrito")} className="relative hover:text-green-600">
+                                    <i className="fas fa-shopping-cart text-xl"></i>
+                                    {carrito.length > 0 && (
+                                        <span className="absolute -top-2 -right-2 bg-red-500 text-white text-[10px] rounded-full h-4 w-4 flex items-center justify-center font-bold">
+                                            {carrito.length}
+                                        </span>
+                                    )}
+                                </button>
+                                {usuario ? (
+                                    <div className="flex items-center gap-4">
+                                        {usuario.rol === 'admin' && (
+                                            <button onClick={() => setVista("admin")} className="font-bold text-green-700 hover:text-green-800 flex items-center gap-1 bg-green-50 px-3 py-1 rounded-full">
+                                                <i className="fas fa-user-shield"></i> Admin
+                                            </button>
+                                        )}
+                                        <button onClick={() => { setVista("pedidos"); cargarMisPedidos(); }} className="hover:text-green-600 font-medium">
+                                            Mis Pedidos
+                                        </button>
+                                        <button onClick={() => setVista("perfil")} className="hidden md:block font-semibold text-gray-700 hover:text-green-600">
+                                            Mi Perfil
+                                        </button>
+                                        <button onClick={cerrarSesion} className="font-bold text-red-500 hover:text-red-700">
+                                            Salir
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <button onClick={() => setVista("login")} className="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 font-bold transition">
+                                        Ingresar
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    </nav>
+
+                    {/* MAIN CONTENT */}
+                    <main className="max-w-6xl mx-auto p-4 mt-6">
+                        {vista === "inicio" && (
+                            <div>
+                                <div className="bg-white p-6 md:p-10 rounded-3xl shadow-sm border border-gray-100 mb-8">
+                                    <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-6">
+                                        <div>
+                                            <h2 className="text-3xl md:text-4xl font-bold text-gray-800 mb-2">Bienvenido a la tienda</h2>
+                                            <p className="text-gray-600">Explora por categorías o mira las secciones destacadas.</p>
+                                        </div>
+                                        <div className="relative w-full md:w-72">
+                                            <input 
+                                                type="text" 
+                                                placeholder="Buscar productos..." 
+                                                className="w-full border p-3 pl-10 rounded-2xl focus:outline-none focus:border-green-600 shadow-sm"
+                                                value={busqueda}
+                                                onChange={(e) => {
+                                                    setBusqueda(e.target.value);
+                                                }}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === "Enter") {
+                                                        const matches = obtenerResultadosBusquedaGlobal();
+                                                        if (matches.length === 1) {
+                                                            const precioOferta = matches[0].precio_oferta ? parseFloat(matches[0].precio_oferta) : null;
+                                                            abrirProducto(matches[0].id_producto, { 
+                                                                precio: precioOferta || null, 
+                                                                etiqueta: matches[0].etiqueta || null 
+                                                            });
+                                                        } else {
+                                                            setVista("tienda");
+                                                        }
+                                                    }
+                                                }}
+                                            />
+                                            <i className="fas fa-search absolute left-3 top-4 text-gray-400"></i>
+                                            {busqueda.trim() !== "" && (
+                                                <div className="absolute left-0 right-0 mt-2 bg-white border border-gray-200 rounded-2xl shadow-lg p-3 z-50">
+                                                    <div className="flex items-center justify-between mb-2">
+                                                        <div className="text-xs font-bold text-gray-500 uppercase">Sugerencias</div>
+                                                        <button
+                                                            onClick={() => setVista("tienda")}
+                                                            className="text-xs font-bold text-green-700 hover:underline"
+                                                        >
+                                                            Ver resultados
+                                                        </button>
+                                                    </div>
+                                                    {obtenerSugerenciasBusqueda().length === 0 ? (
+                                                        <div className="text-sm text-gray-500">No hay coincidencias</div>
+                                                    ) : (
+                                                        <div className="space-y-2">
+                                                            {obtenerSugerenciasBusqueda().map(sug => (
+                                                                <button
+                                                                    key={sug.id_producto}
+                                                                    onClick={() => abrirProducto(sug.id_producto)}
+                                                                    className="w-full text-left p-2 rounded-xl hover:bg-gray-50 transition"
+                                                                >
+                                                                    <div className="text-sm font-bold text-gray-800">{sug.nombre}</div>
+                                                                    <div className="text-xs text-gray-500">{sug.seccion}</div>
+                                                                </button>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="mb-8">
+                                    <div className="flex items-center justify-between mb-3">
+                                        <h3 className="text-xl font-bold text-gray-800">Categorías</h3>
+                                        <button onClick={() => setVista("tienda")} className="text-green-700 font-bold text-sm hover:underline">
+                                            Ver categorías
+                                        </button>
+                                    </div>
+                                    <div className="flex gap-2 overflow-x-auto pb-2">
+                                        <button 
+                                            onClick={() => {
+                                                setCategoriaInicioActiva(null);
+                                                const el = document.getElementById("inicio-secciones");
+                                                if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+                                            }}
+                                            className={`px-4 py-2 rounded-full text-sm font-bold border ${categoriaInicioActiva === null ? "bg-green-600 text-white border-green-600" : "bg-white text-gray-700 border-gray-200 hover:border-green-600"}`}
+                                        >
+                                            Todas
+                                        </button>
+                                        {secciones
+                                            .filter(s => s.visible === 1 && s.es_categoria === 1 && ((s.items || []).length > 0 || usuario?.rol === "admin"))
+                                            .map(s => (
+                                            <button 
+                                                key={s.id_seccion}
+                                                onClick={() => {
+                                                    setCategoriaInicioActiva(s.id_seccion);
+                                                    const el = document.getElementById(`inicio-sec-${s.slug}`);
+                                                    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+                                                }}
+                                                className={`px-4 py-2 rounded-full text-sm font-bold border whitespace-nowrap ${categoriaInicioActiva === s.id_seccion ? "bg-green-600 text-white border-green-600" : "bg-white text-gray-700 border-gray-200 hover:border-green-600"}`}
+                                            >
+                                                {s.nombre}
+                                            </button>
+                                        ))}
+                                        {usuario?.rol === "admin" && secciones.filter(s => s.visible === 1 && s.es_categoria === 1).length === 0 && (
+                                            <button onClick={() => setVista("admin")} className="text-sm text-green-700 font-bold self-center hover:underline whitespace-nowrap">
+                                                Configurar categorías
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                                <div id="inicio-secciones" className="space-y-10">
+                                    {secciones.filter(s => s.visible === 1 && (s.items || []).length > 0).map(seccion => (
+                                        <div key={seccion.id_seccion} id={`inicio-sec-${seccion.slug}`}>
+                                            <div className="flex items-center justify-between mb-3">
+                                                <h3 className="text-xl font-bold text-gray-800">{seccion.nombre}</h3>
+                                                <button onClick={() => setVista("tienda")} className="text-green-700 font-bold text-sm hover:underline">
+                                                    Ver categorías
+                                                </button>
+                                            </div>
+                                            <div className="flex gap-4 overflow-x-auto pb-2">
+                                                {(seccion.items || []).map(item => {
+                                                    const src = item.imagen_url ? ((item.imagen_url || "").startsWith("http") ? item.imagen_url : `${API_BASE}/imagenes/${item.imagen_url}`) : null;
+                                                    const precioOferta = item.precio_oferta ? parseFloat(item.precio_oferta) : null;
+                                                    const precioNormal = parseFloat(item.precio || 0);
+                                                    return (
+                                                        <div 
+                                                            key={item.id_item} 
+                                                            className="min-w-[220px] bg-white p-4 rounded-2xl shadow-sm border border-gray-100 cursor-pointer hover:shadow-md transition"
+                                                            onClick={() => abrirProducto(item.id_producto, { precio: precioOferta || null, etiqueta: item.etiqueta || null })}
+                                                        >
+                                                            <div className="bg-gray-100 h-32 rounded-xl mb-3 flex items-center justify-center text-gray-300 overflow-hidden">
+                                                                {src ? (
+                                                                    <img src={src} alt={item.nombre} className="w-full h-full object-cover" />
+                                                                ) : (
+                                                                    <i className="fas fa-bicycle text-3xl"></i>
+                                                                )}
+                                                            </div>
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <h4 className="font-bold text-sm text-gray-800 line-clamp-2">{item.nombre}</h4>
+                                                                {item.etiqueta && (
+                                                                    <span className="text-[10px] font-bold bg-green-100 text-green-800 px-2 py-1 rounded-full whitespace-nowrap">
+                                                                        {item.etiqueta}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <p className="text-gray-500 text-xs mt-1 line-clamp-2">{item.descripcion || ""}</p>
+                                                            <div className="flex justify-between items-center mt-3">
+                                                                <div>
+                                                                    {precioOferta ? (
+                                                                        <div>
+                                                                            <div className="text-xs text-gray-400 line-through">₡{precioNormal.toLocaleString()}</div>
+                                                                            <div className="text-lg font-bold text-green-600">₡{precioOferta.toLocaleString()}</div>
+                                                                        </div>
+                                                                    ) : (
+                                                                        <div className="text-lg font-bold text-green-600">₡{precioNormal.toLocaleString()}</div>
+                                                                    )}
+                                                                </div>
+                                                                <button 
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        const prod = productos.find(p => p.id_producto === item.id_producto);
+                                                                        if (!prod) {
+                                                                            alert("Producto no disponible");
+                                                                            return;
+                                                                        }
+                                                                        agregarAlCarrito({ ...prod, precio: precioOferta || prod.precio });
+                                                                    }}
+                                                                    className="bg-green-600 text-white p-2 rounded-xl hover:bg-green-700 transition"
+                                                                    title="Agregar al carrito"
+                                                                >
+                                                                    <i className="fas fa-plus"></i>
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        {vista === "tienda" && (
+                            <div>
+                                <div className="mb-6 flex flex-col md:flex-row justify-between md:items-end gap-4">
+                                    <div>
+                                        <h2 className="text-3xl font-bold text-gray-800 mb-2">Categorías</h2>
+                                        <p className="text-gray-600">Aquí tú defines qué productos aparecen en cada categoría.</p>
+                                    </div>
+                                    <div className="relative">
+                                        <input 
+                                            type="text" 
+                                            placeholder="Buscar en esta categoría..." 
+                                            className="w-full md:w-72 border p-2 pl-10 rounded-xl focus:outline-none focus:border-green-600 shadow-sm"
+                                            value={busqueda}
+                                            onChange={(e) => {
+                                                setBusqueda(e.target.value);
+                                                setTiendaLimite(12);
+                                            }}
+                                            ref={tiendaSearchRef}
+                                        />
+                                        <i className="fas fa-search absolute left-3 top-3 text-gray-400"></i>
+                                    </div>
+                                </div>
+
+                                <div className="mb-6 flex gap-2 overflow-x-auto pb-2">
+                                    {secciones.filter(s => s.visible === 1 && s.es_categoria === 1 && (s.items || []).length > 0).map(s => (
+                                        <button 
+                                            key={s.id_seccion}
+                                            onClick={() => { setCategoriaInicioActiva(s.id_seccion); setTiendaLimite(12); }}
+                                            className={`px-4 py-2 rounded-full text-sm font-bold border whitespace-nowrap ${categoriaInicioActiva === s.id_seccion ? "bg-green-600 text-white border-green-600" : "bg-white text-gray-700 border-gray-200 hover:border-green-600"}`}
+                                        >
+                                            {s.nombre}
+                                        </button>
+                                    ))}
+                                    {secciones.filter(s => s.visible === 1 && s.es_categoria === 1 && (s.items || []).length > 0).length === 0 && (
+                                        <div className="text-sm text-gray-500 self-center">
+                                            Aún no hay categorías disponibles.
+                                        </div>
+                                    )}
+                                    {usuario?.rol === "admin" && secciones.filter(s => s.visible === 1 && s.es_categoria === 1 && (s.items || []).length > 0).length === 0 && (
+                                        <button onClick={() => setVista("admin")} className="text-sm text-green-700 font-bold self-center hover:underline whitespace-nowrap">
+                                            Ir a Admin
+                                        </button>
+                                    )}
+                                </div>
+
+                                {(() => {
+                                    const cats = secciones.filter(s => s.visible === 1 && s.es_categoria === 1 && (s.items || []).length > 0);
+                                    if (cats.length === 0) return null;
+
+                                    const q = busqueda.trim().toLowerCase();
+
+                                    if (q !== "") {
+                                        const all = obtenerResultadosBusquedaGlobal();
+
+                                        const total = all.length;
+                                        const items = all.slice(0, tiendaLimite);
+
+                                        return (
+                                            <div>
+                                                <div className="flex items-center justify-between mb-4">
+                                                    <h3 className="text-xl font-bold text-gray-800">Resultados</h3>
+                                                    <div className="text-sm text-gray-500">{total} productos</div>
+                                                </div>
+                                                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+                                                    {items.map(item => {
+                                                        const prod = productos.find(p => p.id_producto === item.id_producto);
+                                                        const src = item.imagen_url ? ((item.imagen_url || "").startsWith("http") ? item.imagen_url : `${API_BASE}/imagenes/${item.imagen_url}`) : null;
+                                                        const precioOferta = item.precio_oferta ? parseFloat(item.precio_oferta) : null;
+                                                        const precioNormal = parseFloat(item.precio || prod?.precio || 0);
+                                                        return (
+                                                            <div key={item.id_item} className="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 hover:shadow-xl transition-all hover:-translate-y-1">
+                                                                <div className="bg-gray-100 h-48 rounded-xl mb-4 flex items-center justify-center text-gray-300 overflow-hidden cursor-pointer" onClick={() => abrirProducto(item.id_producto, { precio: precioOferta || null, etiqueta: item.etiqueta || null })}>
+                                                                    {src ? (
+                                                                        <img src={src} alt={item.nombre} className="w-full h-full object-cover" />
+                                                                    ) : (
+                                                                        <i className="fas fa-bicycle text-5xl"></i>
+                                                                    )}
+                                                                </div>
+                                                                <div className="flex items-center justify-between gap-2">
+                                                                    <button className="font-bold text-lg mb-1 text-left hover:underline" onClick={() => abrirProducto(item.id_producto, { precio: precioOferta || null, etiqueta: item.etiqueta || null })}>{item.nombre}</button>
+                                                                    <span className="text-[10px] font-bold bg-gray-100 text-gray-700 px-2 py-1 rounded-full whitespace-nowrap">
+                                                                        {item._categoria}
+                                                                    </span>
+                                                                </div>
+                                                                <p className="text-gray-500 text-xs mb-3 line-clamp-2">{item.descripcion || prod?.tienda_descripcion || prod?.descripcion || ""}</p>
+                                                                <div className="flex justify-between items-center">
+                                                                    <div>
+                                                                        {precioOferta ? (
+                                                                            <div>
+                                                                                <div className="text-xs text-gray-400 line-through">₡{precioNormal.toLocaleString()}</div>
+                                                                                <div className="text-xl font-bold text-green-600">₡{precioOferta.toLocaleString()}</div>
+                                                                            </div>
+                                                                        ) : (
+                                                                            <span className="text-xl font-bold text-green-600">₡{precioNormal.toLocaleString()}</span>
+                                                                        )}
+                                                                    </div>
+                                                                    <button 
+                                                                        onClick={() => {
+                                                                            if (!prod) {
+                                                                                alert("Producto no disponible");
+                                                                                return;
+                                                                            }
+                                                                            agregarAlCarrito({ ...prod, precio: precioOferta || prod.precio });
+                                                                        }}
+                                                                        className="bg-green-600 text-white p-2 rounded-xl hover:bg-green-700 transition"
+                                                                    >
+                                                                        <i className="fas fa-plus"></i>
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                                {total > tiendaLimite && (
+                                                    <div className="flex justify-center mt-8">
+                                                        <button onClick={() => setTiendaLimite(prev => prev + 12)} className="bg-white border border-gray-200 px-6 py-3 rounded-2xl font-bold hover:border-green-600">
+                                                            Ver más
+                                                        </button>
+                                                    </div>
+                                                )}
+                                                {total === 0 && (
+                                                    <div className="text-center text-gray-500 py-10">
+                                                        No hay resultados.
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    }
+
+                                    const activa = cats.find(s => s.id_seccion === categoriaInicioActiva) || cats[0];
+                                    if (!activa) return null;
+                                    const items = (activa.items || []).slice(0, tiendaLimite);
+                                    const total = (activa.items || []).length;
+
+                                    return (
+                                        <div>
+                                            <div className="flex items-center justify-between mb-4">
+                                                <h3 className="text-xl font-bold text-gray-800">{activa.nombre}</h3>
+                                                <div className="text-sm text-gray-500">{total} productos</div>
+                                            </div>
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+                                                {items.map(item => {
+                                                    const prod = productos.find(p => p.id_producto === item.id_producto);
+                                                    const src = item.imagen_url ? ((item.imagen_url || "").startsWith("http") ? item.imagen_url : `${API_BASE}/imagenes/${item.imagen_url}`) : null;
+                                                    const precioOferta = item.precio_oferta ? parseFloat(item.precio_oferta) : null;
+                                                    const precioNormal = parseFloat(item.precio || prod?.precio || 0);
+                                                    return (
+                                                        <div key={item.id_item} className="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 hover:shadow-xl transition-all hover:-translate-y-1">
+                                                            <div className="bg-gray-100 h-48 rounded-xl mb-4 flex items-center justify-center text-gray-300 overflow-hidden cursor-pointer" onClick={() => abrirProducto(item.id_producto, { precio: precioOferta || null, etiqueta: item.etiqueta || null })}>
+                                                                {src ? (
+                                                                    <img src={src} alt={item.nombre} className="w-full h-full object-cover" />
+                                                                ) : (
+                                                                    <i className="fas fa-bicycle text-5xl"></i>
+                                                                )}
+                                                            </div>
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <button className="font-bold text-lg mb-1 text-left hover:underline" onClick={() => abrirProducto(item.id_producto, { precio: precioOferta || null, etiqueta: item.etiqueta || null })}>{item.nombre}</button>
+                                                                {item.etiqueta && (
+                                                                    <span className="text-[10px] font-bold bg-green-100 text-green-800 px-2 py-1 rounded-full whitespace-nowrap">
+                                                                        {item.etiqueta}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <p className="text-gray-500 text-xs mb-3 line-clamp-2">{item.descripcion || prod?.tienda_descripcion || prod?.descripcion || ""}</p>
+                                                            <div className="flex justify-between items-center">
+                                                                <div>
+                                                                    {precioOferta ? (
+                                                                        <div>
+                                                                            <div className="text-xs text-gray-400 line-through">₡{precioNormal.toLocaleString()}</div>
+                                                                            <div className="text-xl font-bold text-green-600">₡{precioOferta.toLocaleString()}</div>
+                                                                        </div>
+                                                                    ) : (
+                                                                        <span className="text-xl font-bold text-green-600">₡{precioNormal.toLocaleString()}</span>
+                                                                    )}
+                                                                </div>
+                                                                <button 
+                                                                    onClick={() => {
+                                                                        if (!prod) {
+                                                                            alert("Producto no disponible");
+                                                                            return;
+                                                                        }
+                                                                        agregarAlCarrito({ ...prod, precio: precioOferta || prod.precio });
+                                                                    }}
+                                                                    className="bg-green-600 text-white p-2 rounded-xl hover:bg-green-700 transition"
+                                                                >
+                                                                    <i className="fas fa-plus"></i>
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                            {total > tiendaLimite && (
+                                                <div className="flex justify-center mt-8">
+                                                    <button onClick={() => setTiendaLimite(prev => prev + 12)} className="bg-white border border-gray-200 px-6 py-3 rounded-2xl font-bold hover:border-green-600">
+                                                        Ver más
+                                                    </button>
+                                                </div>
+                                            )}
+                                            {total === 0 && (
+                                                <div className="text-center text-gray-500 py-10">
+                                                    No hay productos en esta categoría.
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })()}
+                            </div>
+                        )}
+
+                        {vista === "producto" && productoDetalle && (
+                            <div className="max-w-6xl mx-auto bg-white p-6 md:p-10 rounded-3xl shadow-sm border border-gray-100">
+                                <button
+                                    onClick={() => setVista(vistaAnterior)}
+                                    className="mb-6 text-green-700 font-bold hover:underline flex items-center gap-2"
+                                >
+                                    <i className="fas fa-arrow-left"></i> Volver
+                                </button>
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-10 items-start">
+                                    <div className="bg-gray-100 rounded-3xl overflow-hidden flex items-center justify-center h-[360px]">
+                                        {productoDetalle.imagen_url ? (
+                                            <img
+                                                src={(productoDetalle.imagen_url || "").startsWith("http") ? productoDetalle.imagen_url : `${API_BASE}/imagenes/${productoDetalle.imagen_url}`}
+                                                alt={productoDetalle.nombre}
+                                                className="w-full h-full object-cover"
+                                            />
+                                        ) : (
+                                            <i className="fas fa-bicycle text-7xl text-gray-300"></i>
+                                        )}
+                                    </div>
+
+                                    <div>
+                                        <div className="flex items-start justify-between gap-4">
+                                            <h2 className="text-3xl font-bold text-gray-800">{productoDetalle.nombre}</h2>
+                                            {etiquetaDetalle && (
+                                                <span className="text-xs font-bold bg-green-100 text-green-800 px-3 py-2 rounded-full whitespace-nowrap">
+                                                    {etiquetaDetalle}
+                                                </span>
+                                            )}
+                                        </div>
+
+                                        <div className="mt-4">
+                                            {precioDetalle ? (
+                                                <div>
+                                                    <div className="text-sm text-gray-400 line-through">₡{parseFloat(productoDetalle.precio || 0).toLocaleString()}</div>
+                                                    <div className="text-3xl font-bold text-green-600">₡{parseFloat(precioDetalle).toLocaleString()}</div>
+                                                </div>
+                                            ) : (
+                                                <div className="text-3xl font-bold text-green-600">₡{parseFloat(productoDetalle.precio || 0).toLocaleString()}</div>
+                                            )}
+                                            <div className="text-sm text-gray-500 mt-2">Stock disponible: {productoDetalle.stock}</div>
+                                        </div>
+
+                                        <div className="mt-6">
+                                            <h3 className="text-lg font-bold text-gray-800 mb-2">Descripción</h3>
+                                            <p className="text-gray-600 leading-relaxed">
+                                                {productoDetalle.tienda_descripcion || productoDetalle.descripcion || "Sin descripción."}
+                                            </p>
+                                        </div>
+
+                                        <div className="mt-8 flex flex-col sm:flex-row sm:items-center gap-4">
+                                            <div className="flex items-center gap-3">
+                                                <span className="text-sm font-bold text-gray-700">Cantidad</span>
+                                                <input
+                                                    type="number"
+                                                    min="1"
+                                                    max={productoDetalle.stock || 1}
+                                                    value={cantidadDetalle}
+                                                    onChange={(e) => setCantidadDetalle(e.target.value)}
+                                                    className="w-24 border p-2 rounded-xl text-center font-bold"
+                                                />
+                                            </div>
+                                            <button
+                                                onClick={() => agregarAlCarritoConCantidad(
+                                                    { ...productoDetalle, precio: precioDetalle || productoDetalle.precio },
+                                                    cantidadDetalle
+                                                )}
+                                                className="flex-1 bg-green-600 text-white py-4 rounded-2xl font-bold text-lg hover:bg-green-700 transition"
+                                            >
+                                                Agregar al carrito
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {vista === "admin" && usuario?.rol === 'admin' && (
+                            <div className="max-w-5xl mx-auto bg-white p-8 rounded-3xl shadow-xl">
+                                <div className="flex justify-between items-center mb-8">
+                                    <h2 className="text-3xl font-bold flex items-center gap-3">
+                                        <i className="fas fa-tools text-green-600"></i> Panel de Mantenimiento
+                                    </h2>
+                                    <div className="bg-green-100 text-green-800 px-4 py-2 rounded-xl text-sm font-bold">
+                                        <i className="fas fa-check-circle mr-1"></i> Sesión Admin Activa
+                                    </div>
+                                </div>
+
+                                <div className="flex gap-2 mb-6">
+                                    <button
+                                        onClick={() => setAdminTab("productos")}
+                                        className={`px-4 py-2 rounded-xl text-sm font-bold border ${adminTab === "productos" ? "bg-green-600 text-white border-green-600" : "bg-white text-gray-700 border-gray-200 hover:border-green-600"}`}
+                                    >
+                                        Productos
+                                    </button>
+                                    <button
+                                        onClick={() => { setAdminTab("secciones"); cargarSeccionesAdmin(); }}
+                                        className={`px-4 py-2 rounded-xl text-sm font-bold border ${adminTab === "secciones" ? "bg-green-600 text-white border-green-600" : "bg-white text-gray-700 border-gray-200 hover:border-green-600"}`}
+                                    >
+                                        Secciones (Inicio)
+                                    </button>
+                                </div>
+
+                                {adminTab === "productos" && (
+                                    <div>
+                                        <div className="mb-6 bg-blue-50 border border-blue-100 p-4 rounded-2xl flex items-start gap-3">
+                                            <i className="fas fa-info-circle text-blue-500 mt-1"></i>
+                                            <p className="text-sm text-blue-700">
+                                                Aquí administras la foto y la descripción que se muestran en la tienda online. Esto no cambia el inventario ni el precio del ciclo.
+                                            </p>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                                            {productos.map(p => (
+                                                <div key={p.id_producto} className="border p-4 rounded-2xl bg-gray-50 flex flex-col gap-3">
+                                                    <div className="flex justify-between items-start">
+                                                        <div className="flex-1">
+                                                            <h4 className="font-bold text-gray-800">{p.nombre}</h4>
+                                                            <p className="text-xs text-gray-500">ID: #{p.id_producto} | Stock: {p.stock}</p>
+                                                        </div>
+                                                        <div className="h-16 w-16 bg-white rounded-xl border border-gray-200 overflow-hidden flex items-center justify-center text-gray-300">
+                                                            {p.imagen_url ? (
+                                                                <img 
+                                                                    src={(p.imagen_url || "").startsWith('http') ? p.imagen_url : `${API_BASE}/imagenes/${p.imagen_url}`} 
+                                                                    alt="" 
+                                                                    className="w-full h-full object-cover" 
+                                                                />
+                                                            ) : (
+                                                                <i className="fas fa-bicycle text-2xl"></i>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                    
+                                                    <div className="mt-2 flex flex-col gap-2">
+                                                        <div>
+                                                            <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Imagen del Producto</label>
+                                                            <div className="flex gap-2">
+                                                                <input 
+                                                                    type="text" 
+                                                                    placeholder="nombre-archivo.jpg o https://..." 
+                                                                    defaultValue={p.imagen_url || ""}
+                                                                    id={`img-${p.id_producto}`}
+                                                                    className="flex-1 text-xs p-2 border rounded-lg focus:border-green-600 outline-none"
+                                                                />
+                                                            </div>
+                                                            <p className="text-[9px] text-gray-400 mt-1">
+                                                                Si es local, escribe solo el nombre del archivo (ej: bosnyroja.jpg).
+                                                            </p>
+                                                        </div>
+                                                        <div>
+                                                            <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Descripción Tienda</label>
+                                                            <textarea 
+                                                                placeholder="Descripción para la web..." 
+                                                                defaultValue={p.tienda_descripcion || ""}
+                                                                id={`desc-${p.id_producto}`}
+                                                                className="w-full text-xs p-2 border rounded-lg focus:border-green-600 outline-none h-16"
+                                                            ></textarea>
+                                                        </div>
+                                                        <button 
+                                                            onClick={() => {
+                                                                const url = document.getElementById(`img-${p.id_producto}`).value;
+                                                                const desc = document.getElementById(`desc-${p.id_producto}`).value;
+                                                                actualizarProductoWeb(p, url, desc);
+                                                            }}
+                                                            className="bg-green-600 text-white text-xs font-bold py-2 rounded-lg hover:bg-green-700 transition"
+                                                        >
+                                                            Guardar Cambios
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {adminTab === "secciones" && (
+                                    <div className="space-y-8">
+                                        <div className="border rounded-2xl p-4 bg-gray-50">
+                                            <h3 className="font-bold text-gray-800 mb-3">Crear nueva sección</h3>
+                                            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                                                <input id="nueva-seccion-nombre" className="border p-2 rounded-xl text-sm" placeholder="Nombre (ej: Novedades)" />
+                                                <input id="nueva-seccion-slug" className="border p-2 rounded-xl text-sm" placeholder="Slug (ej: novedades)" />
+                                                <select id="nueva-seccion-tipo" className="border p-2 rounded-xl text-sm">
+                                                    <option value="carrusel">Carrusel</option>
+                                                    <option value="grid">Grid</option>
+                                                </select>
+                                                <div className="flex gap-2 items-center">
+                                                    <input id="nueva-seccion-orden" className="border p-2 rounded-xl text-sm w-24" defaultValue="0" />
+                                                    <label className="text-sm text-gray-700 flex items-center gap-2">
+                                                        <input id="nueva-seccion-visible" type="checkbox" defaultChecked />
+                                                        Visible
+                                                    </label>
+                                                    <label className="text-sm text-gray-700 flex items-center gap-2">
+                                                        <input id="nueva-seccion-es-categoria" type="checkbox" />
+                                                        Categoría
+                                                    </label>
+                                                </div>
+                                            </div>
+                                            <button onClick={crearSeccion} className="mt-3 bg-green-600 text-white px-4 py-2 rounded-xl font-bold text-sm hover:bg-green-700">
+                                                Crear Sección
+                                            </button>
+                                        </div>
+
+                                        {seccionesAdmin.map(sec => (
+                                            <div key={sec.id_seccion} className="border rounded-2xl p-5 bg-white">
+                                                <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+                                                    <div className="flex-1">
+                                                        <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Nombre</label>
+                                                        <input id={`sec-nombre-${sec.id_seccion}`} className="border p-2 rounded-xl w-full" defaultValue={sec.nombre} />
+                                                    </div>
+                                                    <div className="w-full md:w-40">
+                                                        <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Tipo</label>
+                                                        <select id={`sec-tipo-${sec.id_seccion}`} className="border p-2 rounded-xl w-full" defaultValue={sec.tipo}>
+                                                            <option value="carrusel">Carrusel</option>
+                                                            <option value="grid">Grid</option>
+                                                        </select>
+                                                    </div>
+                                                    <div className="w-full md:w-32">
+                                                        <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Orden</label>
+                                                        <input id={`sec-orden-${sec.id_seccion}`} className="border p-2 rounded-xl w-full" defaultValue={sec.orden || 0} />
+                                                    </div>
+                                                    <div className="flex items-center gap-2">
+                                                        <label className="text-sm text-gray-700 flex items-center gap-2">
+                                                            <input id={`sec-visible-${sec.id_seccion}`} type="checkbox" defaultChecked={!!sec.visible} />
+                                                            Visible
+                                                        </label>
+                                                        <label className="text-sm text-gray-700 flex items-center gap-2">
+                                                            <input id={`sec-cat-${sec.id_seccion}`} type="checkbox" defaultChecked={!!sec.es_categoria} />
+                                                            Categoría
+                                                        </label>
+                                                        <button onClick={() => guardarSeccion(sec)} className="bg-green-600 text-white px-4 py-2 rounded-xl font-bold text-sm hover:bg-green-700">
+                                                            Guardar
+                                                        </button>
+                                                    </div>
+                                                </div>
+
+                                                <div className="mt-5 border-t pt-4">
+                                                    <h4 className="font-bold text-gray-800 mb-3">Productos en la sección</h4>
+                                                    {(sec.items || []).length === 0 ? (
+                                                        <div className="text-sm text-gray-500">Sin productos aún.</div>
+                                                    ) : (
+                                                        <div className="space-y-3">
+                                                            {(sec.items || []).map(item => (
+                                                                <div key={item.id_item} className="border rounded-xl p-3 bg-gray-50 flex flex-col md:flex-row md:items-center gap-3">
+                                                                    <div className="flex-1">
+                                                                        <div className="font-bold text-gray-800 text-sm">{item.nombre}</div>
+                                                                        <div className="text-xs text-gray-500">₡{parseFloat(item.precio || 0).toLocaleString()}</div>
+                                                                    </div>
+                                                                    <input id={`item-orden-${item.id_item}`} className="border p-2 rounded-xl text-sm w-24" defaultValue={item.orden || 0} />
+                                                                    <input id={`item-etiqueta-${item.id_item}`} className="border p-2 rounded-xl text-sm w-40" placeholder="Etiqueta (ej: OFERTA)" defaultValue={item.etiqueta || ""} />
+                                                                    <input id={`item-oferta-${item.id_item}`} className="border p-2 rounded-xl text-sm w-40" placeholder="Precio oferta" defaultValue={item.precio_oferta || ""} />
+                                                                    <div className="flex gap-2">
+                                                                        <button onClick={() => guardarItemSeccion(item)} className="bg-green-600 text-white px-3 py-2 rounded-xl font-bold text-sm hover:bg-green-700">
+                                                                            Guardar
+                                                                        </button>
+                                                                        <button onClick={() => eliminarItemSeccion(item.id_item)} className="bg-red-500 text-white px-3 py-2 rounded-xl font-bold text-sm hover:bg-red-600">
+                                                                            Quitar
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                </div>
+
+                                                <div className="mt-5 border-t pt-4">
+                                                    <h4 className="font-bold text-gray-800 mb-3">Agregar producto</h4>
+                                                    <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                                                        <select id={`add-prod-${sec.id_seccion}`} className="border p-2 rounded-xl text-sm">
+                                                            <option value="">Selecciona un producto</option>
+                                                            {productos.map(p => (
+                                                                <option key={p.id_producto} value={p.id_producto}>{p.nombre}</option>
+                                                            ))}
+                                                        </select>
+                                                        <input id={`add-orden-${sec.id_seccion}`} className="border p-2 rounded-xl text-sm" defaultValue="0" placeholder="Orden" />
+                                                        <input id={`add-etiqueta-${sec.id_seccion}`} className="border p-2 rounded-xl text-sm" placeholder="Etiqueta (opcional)" />
+                                                        <input id={`add-oferta-${sec.id_seccion}`} className="border p-2 rounded-xl text-sm" placeholder="Precio oferta (opcional)" />
+                                                    </div>
+                                                    <button onClick={() => agregarProductoASeccion(sec.id_seccion)} className="mt-3 bg-green-600 text-white px-4 py-2 rounded-xl font-bold text-sm hover:bg-green-700">
+                                                        Agregar a Sección
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {vista === "pedidos" && (
+                            <div className="max-w-4xl mx-auto bg-white p-8 rounded-3xl shadow-xl">
+                                <h2 className="text-2xl font-bold mb-6 flex items-center gap-2">
+                                    <i className="fas fa-box text-green-600"></i> Mis Pedidos
+                                </h2>
+                                {misPedidos.length === 0 ? (
+                                    <p className="text-center text-gray-500 py-10">Aún no has realizado ningún pedido.</p>
+                                ) : (
+                                    <div className="space-y-4">
+                                        {misPedidos.map(p => (
+                                            <div key={p.id_pedido} className="border p-4 rounded-2xl flex flex-col md:flex-row justify-between items-center gap-4">
+                                                <div>
+                                                    <h4 className="font-bold">Pedido #{p.id_pedido}</h4>
+                                                    <p className="text-xs text-gray-500">{new Date(p.fecha).toLocaleString()}</p>
+                                                    <p className="text-sm font-bold text-green-600 mt-1">Total: ₡{parseFloat(p.total).toLocaleString()}</p>
+                                                </div>
+                                                <div className="flex items-center gap-4">
+                                                    <span className={`px-3 py-1 rounded-full text-xs font-bold ${
+                                                        p.estado === 'pendiente' ? 'bg-yellow-100 text-yellow-700' :
+                                                        p.estado === 'entregado' ? 'bg-green-100 text-green-700' :
+                                                        p.estado === 'cancelado' ? 'bg-red-100 text-red-700' : 'bg-blue-100 text-blue-700'
+                                                    }`}>
+                                                        {p.estado.toUpperCase()}
+                                                    </span>
+                                                    {p.estado === 'pendiente' && (
+                                                        <button 
+                                                            onClick={() => cancelarMiPedido(p.id_pedido)}
+                                                            className="text-red-500 text-sm font-bold hover:underline"
+                                                        >
+                                                            Cancelar
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {vista === "carrito" && (
+                            <div className="max-w-2xl mx-auto bg-white p-8 rounded-3xl shadow-xl">
+                                <h2 className="text-2xl font-bold mb-6 flex items-center gap-2">
+                                    <i className="fas fa-shopping-basket text-green-600"></i> Tu Carrito
+                                </h2>
+                                {carrito.length === 0 ? (
+                                    <div className="text-center py-10">
+                                        <i className="fas fa-cart-arrow-down text-5xl text-gray-200 mb-4"></i>
+                                        <p className="text-gray-500">Tu carrito está vacío.</p>
+                                    <button onClick={() => setVista("tienda")} className="mt-4 text-green-600 font-bold underline">Volver a la tienda</button>
+                                    </div>
+                                ) : (
+                                    <div>
+                                        <div className="space-y-4">
+                                            {carrito.map(item => (
+                                                <div key={item.id_producto} className="flex justify-between items-center bg-gray-50 p-4 rounded-2xl">
+                                                    <div className="flex-1">
+                                                        <h4 className="font-bold">{item.nombre}</h4>
+                                                        <p className="text-sm text-gray-500">₡{parseFloat(item.precio).toLocaleString()} c/u</p>
+                                                    </div>
+                                                    <div className="flex items-center gap-4">
+                                                        <div className="flex items-center border bg-white rounded-xl overflow-hidden">
+                                                            <button 
+                                                                onClick={() => actualizarCantidad(item.id_producto, item.cantidad - 1)}
+                                                                className="px-3 py-1 hover:bg-gray-100 text-green-600 font-bold"
+                                                            >-</button>
+                                                            <input 
+                                                                type="number" 
+                                                                value={item.cantidad}
+                                                                onChange={(e) => actualizarCantidad(item.id_producto, e.target.value)}
+                                                                className="w-12 text-center text-sm font-bold border-none focus:outline-none"
+                                                            />
+                                                            <button 
+                                                                onClick={() => actualizarCantidad(item.id_producto, item.cantidad + 1)}
+                                                                className="px-3 py-1 hover:bg-gray-100 text-green-600 font-bold"
+                                                            >+</button>
+                                                        </div>
+                                                        <div className="text-right min-w-[100px]">
+                                                            <span className="font-bold text-green-600 text-lg">₡{(item.precio * item.cantidad).toLocaleString()}</span>
+                                                        </div>
+                                                        <button 
+                                                            onClick={() => setCarrito(carrito.filter(i => i.id_producto !== item.id_producto))}
+                                                            className="text-red-400 hover:text-red-600 ml-2"
+                                                        >
+                                                            <i className="fas fa-trash"></i>
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                        <div className="mt-8 pt-6 border-t border-gray-100">
+                                            <div className="flex justify-between text-2xl font-bold mb-8">
+                                                <span>Total:</span>
+                                                <span className="text-green-600">₡{totalCarrito.toLocaleString()}</span>
+                                            </div>
+                                            <button 
+                                                onClick={iniciarCheckout}
+                                                className="w-full bg-green-600 text-white py-4 rounded-2xl font-bold text-lg hover:bg-green-700 shadow-lg transition active:scale-95"
+                                            >
+                                                Pagar Ahora
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {vista === "perfil" && (
+                            <div className="max-w-md mx-auto bg-white p-8 rounded-3xl shadow-xl">
+                                <h2 className="text-2xl font-bold mb-6 text-center">Mi Perfil</h2>
+                                <form onSubmit={actualizarPerfil}>
+                                    <div className="mb-4">
+                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Nombre</label>
+                                        <input name="nombre" type="text" defaultValue={usuario.nombre} className="w-full border p-3 rounded-xl focus:border-green-600 outline-none" required />
+                                    </div>
+                                    <div className="mb-4">
+                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Email</label>
+                                        <input name="email" type="email" defaultValue={usuario.email} className="w-full border p-3 rounded-xl focus:border-green-600 outline-none" required />
+                                    </div>
+                                    <div className="mb-4">
+                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Teléfono</label>
+                                        <input name="telefono" type="text" defaultValue={usuario.telefono} className="w-full border p-3 rounded-xl focus:border-green-600 outline-none" />
+                                    </div>
+                                    <div className="mb-6">
+                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Dirección Predeterminada</label>
+                                        <textarea name="direccion" defaultValue={usuario.direccion} className="w-full border p-3 rounded-xl focus:border-green-600 outline-none h-24"></textarea>
+                                    </div>
+                                    <button className="w-full bg-green-600 text-white py-3 rounded-xl font-bold shadow-lg hover:bg-green-700 transition">
+                                        Guardar Cambios
+                                    </button>
+                                </form>
+                            </div>
+                        )}
+
+                        {vista === "login" && (
+                            <div className="max-w-md mx-auto bg-white p-8 rounded-3xl shadow-xl mt-10">
+                                <h2 className="text-2xl font-bold mb-6 text-center text-gray-800">Bienvenido de nuevo</h2>
+                                <form onSubmit={async (e) => {
+                                    e.preventDefault();
+                                    const email = e.target.email.value;
+                                    const password = e.target.password.value;
+                                    const res = await fetch(`${API_BASE}/clientes/login`, {
+                                        method: "POST",
+                                        headers: { "Content-Type": "application/json" },
+                                        body: JSON.stringify({ email, password })
+                                    });
+                                    const data = await res.json();
+                                    if (data.login) {
+                                        localStorage.setItem("cliente_sesion", JSON.stringify(data.cliente));
+                                        setUsuario(data.cliente);
+                                        setDireccionEnvio(data.cliente.direccion || "");
+                                        setVista("inicio");
+                                    } else {
+                                        alert("Credenciales incorrectas");
+                                    }
+                                }}>
+                                    <div className="mb-4">
+                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Email</label>
+                                        <input name="email" type="email" className="w-full border p-3 rounded-xl outline-none focus:border-green-600" required />
+                                    </div>
+                                    <div className="mb-6">
+                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Contraseña</label>
+                                        <input name="password" type="password" className="w-full border p-3 rounded-xl outline-none focus:border-green-600" required />
+                                    </div>
+                                    <button className="w-full bg-green-600 text-white py-4 rounded-xl font-bold shadow-lg hover:bg-green-700 transition">
+                                        Ingresar
+                                    </button>
+                                    <p className="mt-6 text-center text-sm text-gray-500">
+                                        ¿No tienes cuenta? <button type="button" onClick={() => setVista("registro")} className="text-green-600 font-bold hover:underline">Regístrate gratis</button>
+                                    </p>
+                                </form>
+                            </div>
+                        )}
+
+                        {vista === "registro" && (
+                            <div className="max-w-md mx-auto bg-white p-8 rounded-3xl shadow-xl mt-10">
+                                <h2 className="text-2xl font-bold mb-6 text-center text-gray-800">Crear Cuenta</h2>
+                                <form onSubmit={async (e) => {
+                                    e.preventDefault();
+                                    const formData = {
+                                        nombre: e.target.nombre.value,
+                                        email: e.target.email.value,
+                                        password: e.target.password.value,
+                                        telefono: e.target.telefono.value
+                                    };
+                                    const res = await fetch(`${API_BASE}/clientes/registro`, {
+                                        method: "POST",
+                                        headers: { "Content-Type": "application/json" },
+                                        body: JSON.stringify(formData)
+                                    });
+                                    if (res.ok) {
+                                        alert("¡Registro exitoso! Ya puedes ingresar.");
+                                        setVista("login");
+                                    } else {
+                                        alert("Error al registrar: El correo ya existe");
+                                    }
+                                }}>
+                                    <div className="mb-4">
+                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Nombre Completo</label>
+                                        <input name="nombre" type="text" className="w-full border p-3 rounded-xl outline-none focus:border-green-600" required />
+                                    </div>
+                                    <div className="mb-4">
+                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Email</label>
+                                        <input name="email" type="email" className="w-full border p-3 rounded-xl outline-none focus:border-green-600" required />
+                                    </div>
+                                    <div className="mb-4">
+                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Contraseña</label>
+                                        <input name="password" type="password" className="w-full border p-3 rounded-xl outline-none focus:border-green-600" required />
+                                    </div>
+                                    <div className="mb-6">
+                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Teléfono</label>
+                                        <input name="telefono" type="text" className="w-full border p-3 rounded-xl outline-none focus:border-green-600" />
+                                    </div>
+                                    <button className="w-full bg-green-600 text-white py-4 rounded-xl font-bold shadow-lg hover:bg-green-700 transition">
+                                        Registrarme
+                                    </button>
+                                    <p className="mt-6 text-center text-sm text-gray-500">
+                                        ¿Ya tienes cuenta? <button type="button" onClick={() => setVista("login")} className="text-green-600 font-bold hover:underline">Inicia sesión</button>
+                                    </p>
+                                </form>
+                            </div>
+                        )}
+                    </main>
+
+                    {/* PASARELA DE PAGO MODAL */}
+                    {pasarelaAbierta && (
+                        <div className="modal-overlay">
+                            <div className="bg-white w-full max-w-lg p-8 rounded-3xl shadow-2xl relative">
+                                <button onClick={() => setPasarelaAbierta(false)} className="absolute top-4 right-4 text-gray-400 hover:text-gray-600">
+                                    <i className="fas fa-times text-xl"></i>
+                                </button>
+                                
+                                <h2 className="text-2xl font-bold mb-2 text-center">Finalizar Pedido</h2>
+                                <p className="text-center text-gray-500 mb-8">Completa los datos para el envío y pago.</p>
+                                
+                                <form onSubmit={finalizarCompraSimulada}>
+                                    <div className="mb-4">
+                                        <label className="block text-sm font-bold mb-2">📧 Correo para Factura Electrónica</label>
+                                        <input 
+                                            type="email" 
+                                            className="w-full border p-3 rounded-xl focus:border-green-600 outline-none text-sm"
+                                            placeholder="ejemplo@correo.com"
+                                            value={emailFacturacion}
+                                            onChange={(e) => setEmailFacturacion(e.target.value)}
+                                            required
+                                        />
+                                    </div>
+
+                                    <div className="mb-6">
+                                        <label className="block text-sm font-bold mb-2">📍 Dirección de Envío Exacta</label>
+                                        <textarea 
+                                            className="w-full border p-3 rounded-xl focus:border-green-600 outline-none h-24 text-sm"
+                                            placeholder="Provincia, Cantón, Distrito y detalles (ej: 100m norte de la iglesia)"
+                                            value={direccionEnvio}
+                                            onChange={(e) => setDireccionEnvio(e.target.value)}
+                                            required
+                                        ></textarea>
+                                    </div>
+
+                                    <div className="mb-6">
+                                        <label className="block text-sm font-bold mb-4">💳 Método de Pago</label>
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <div 
+                                                onClick={() => setMetodoPago("tarjeta")}
+                                                className={`p-4 border-2 rounded-2xl cursor-pointer transition flex flex-col items-center gap-2 ${metodoPago === 'tarjeta' ? 'border-green-600 bg-green-50' : 'border-gray-100'}`}
+                                            >
+                                                <i className="fas fa-credit-card text-2xl"></i>
+                                                <span className="text-xs font-bold">Tarjeta</span>
+                                            </div>
+                                            <div 
+                                                onClick={() => setMetodoPago("sinpe_movil")}
+                                                className={`p-4 border-2 rounded-2xl cursor-pointer transition flex flex-col items-center gap-2 ${metodoPago === 'sinpe_movil' ? 'border-green-600 bg-green-50' : 'border-gray-100'}`}
+                                            >
+                                                <i className="fas fa-mobile-alt text-2xl"></i>
+                                                <span className="text-xs font-bold">SINPE Móvil</span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {metodoPago === "tarjeta" && (
+                                        <div className="bg-gray-50 p-6 rounded-2xl mb-6 space-y-4 border border-gray-100">
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Número de Tarjeta</label>
+                                                <input type="text" placeholder="XXXX XXXX XXXX XXXX" className="w-full border-b bg-transparent py-2 text-sm outline-none focus:border-green-600" required />
+                                            </div>
+                                            <div className="grid grid-cols-2 gap-4">
+                                                <div>
+                                                    <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Expiración</label>
+                                                    <input type="text" placeholder="MM/YY" className="w-full border-b bg-transparent py-2 text-sm outline-none focus:border-green-600" required />
+                                                </div>
+                                                <div>
+                                                    <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">CVV</label>
+                                                    <input type="text" placeholder="123" className="w-full border-b bg-transparent py-2 text-sm outline-none focus:border-green-600" required />
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {metodoPago === "sinpe_movil" && (
+                                        <div className="bg-blue-50 p-4 rounded-2xl mb-6 border border-blue-100">
+                                            <p className="text-sm text-blue-800 text-center">
+                                                <i className="fas fa-info-circle mr-2"></i>
+                                                Realiza el SINPE al número <strong>8345-1690</strong> y escribe tu nombre en el detalle.
+                                            </p>
+                                        </div>
+                                    )}
+
+                                    <div className="flex justify-between items-center mb-6 px-2">
+                                        <span className="text-gray-500">Total a pagar:</span>
+                                        <span className="text-2xl font-bold text-green-600">₡{totalCarrito.toLocaleString()}</span>
+                                    </div>
+
+                                    <button 
+                                        type="submit"
+                                        className="w-full bg-green-600 text-white py-4 rounded-2xl font-bold text-lg hover:bg-green-700 shadow-xl transition active:scale-95"
+                                    >
+                                        Pagar y Finalizar
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* CHATBOT FLOATING */}
+                    <div className="fixed bottom-6 right-6 z-50">
+                        {chatAbierto ? (
+                            <div className="bg-white w-80 h-[500px] rounded-3xl shadow-2xl flex flex-col border border-gray-100 overflow-hidden">
+                                <div className="bg-green-600 text-white p-5 flex justify-between items-center">
+                                    <div className="flex items-center gap-3">
+                                        <div className="w-8 h-8 bg-white/20 rounded-full flex items-center justify-center">
+                                            <i className="fas fa-robot"></i>
+                                        </div>
+                                        <span className="font-bold">Asistente Ciclo</span>
+                                    </div>
+                                    <button onClick={() => setChatAbierto(false)}><i className="fas fa-times"></i></button>
+                                </div>
+                                <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-50">
+                                    {chatHistory.length === 0 && (
+                                        <div className="bg-white p-4 rounded-2xl shadow-sm text-sm text-gray-600">
+                                            👋 ¡Hola! Soy el asistente de Ciclo Universal. ¿En qué puedo ayudarte hoy?
+                                        </div>
+                                    )}
+                                    {chatHistory.map((m, i) => (
+                                        <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                                            <div className={`max-w-[85%] p-3 rounded-2xl text-sm shadow-sm ${m.role === 'user' ? 'bg-green-600 text-white' : 'bg-white text-gray-800'}`}>
+                                                {m.text}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                                <form onSubmit={enviarChat} className="p-4 border-t bg-white flex gap-2">
+                                    <input 
+                                        type="text" 
+                                        placeholder="Tu duda aquí..." 
+                                        className="flex-1 text-sm border p-3 rounded-xl focus:outline-none focus:border-green-600 bg-gray-50"
+                                        value={mensajeIA}
+                                        onChange={(e) => setMensajeIA(e.target.value)}
+                                    />
+                                    <button className="bg-green-600 text-white w-10 h-10 rounded-xl flex items-center justify-center hover:bg-green-700 transition">
+                                        <i className="fas fa-paper-plane"></i>
+                                    </button>
+                                </form>
+                            </div>
+                        ) : (
+                            <button 
+                                onClick={() => setChatAbierto(true)}
+                                className="bg-green-600 text-white h-16 w-16 rounded-2xl shadow-2xl flex items-center justify-center text-2xl hover:scale-110 transition active:scale-95"
+                            >
+                                <i className="fas fa-comment-dots"></i>
+                            </button>
+                        )}
+                    </div>
+
+                    {/* FOOTER */}
+                    <footer className="mt-20 bg-gray-900 text-white py-12 px-4">
+                        <div className="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-10">
+                            <div>
+                                <h3 className="text-xl font-bold mb-4 flex items-center gap-2">
+                                    <i className="fas fa-bicycle text-green-500"></i> Ciclo Universal
+                                </h3>
+                                <p className="text-gray-400 text-sm leading-relaxed">
+                                    Tu taller y tienda de confianza en Guanacaste.
+                                </p>
+                            </div>
+                            <div>
+                                <h3 className="text-xl font-bold mb-4">Contacto</h3>
+                                <div className="space-y-3 text-sm text-gray-400">
+                                    <p><i className="fas fa-phone mr-3 text-green-500"></i>+506 2685-3334</p>
+                                    <p><i className="fas fa-envelope mr-3 text-green-500"></i>https://www.facebook.com/CicloUniversalNicoya</p>
+                                </div>
+                            </div>
+                            <div>
+                                <h3 className="text-xl font-bold mb-4">Horario</h3>
+                                <div className="space-y-2 text-sm text-gray-400">
+                                    <p>Lunes a Viernes: 8:00 AM - 5:00 PM</p>
+                                    <p>Sábados: 8:00 AM - 4:00 PM</p>
+                                    <p>Domingos: Cerrado</p>
+                                </div>
+                            </div>
+                        </div>
+                    </footer>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<Tienda />);
+    </script>
+</body>
+</html>
