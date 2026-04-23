@@ -725,6 +725,8 @@ app.post("/encuestas", (req, res) => {
 app.post("/login",(req,res)=>{
 
     const {usuario,password} = req.body;
+    const usuarioFinal = (usuario || "").trim();
+    const passwordFinal = (password || "").trim();
 
     const sql = `
     SELECT * FROM usuarios
@@ -732,7 +734,7 @@ app.post("/login",(req,res)=>{
     AND contraseña = SHA2(?,256)
     `;
 
-    db.query(sql,[usuario,password],(err,result)=>{
+    db.query(sql,[usuarioFinal,passwordFinal],(err,result)=>{
 
         if(err){
             console.log(err);
@@ -749,7 +751,8 @@ app.post("/login",(req,res)=>{
         }else{
 
             res.json({
-                login:false
+                login:false,
+                mensaje:"Usuario o contraseña incorrectos"
             });
 
         }
@@ -838,6 +841,156 @@ app.get("/productos/buscar", (req, res) => {
             res.json(result);
         }
     });
+});
+
+/* REPARACIONES */
+
+// Listar reparaciones con paginación y búsqueda (cliente o código)
+app.get("/reparaciones", async (req, res) => {
+    const search = (req.query.search || "").trim();
+    const page = Math.max(parseInt(req.query.page || "1", 10), 1);
+    const limit = Math.min(Math.max(parseInt(req.query.limit || "10", 10), 1), 50);
+    const offset = (page - 1) * limit;
+
+    const whereParts = [];
+    const params = [];
+
+    if (search) {
+        whereParts.push("(r.cliente LIKE ? OR r.codigo LIKE ? OR CAST(r.id_reparacion AS CHAR) LIKE ?)");
+        params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+    }
+
+    const whereSql = whereParts.length ? `WHERE ${whereParts.join(" AND ")}` : "";
+
+    try {
+        const [[countRow]] = await db.promise().query(
+            `SELECT COUNT(*) as total FROM reparaciones r ${whereSql}`,
+            params
+        );
+
+        const [rows] = await db.promise().query(
+            `
+            SELECT 
+                r.*,
+                COALESCE(r.codigo, CONCAT('REP-', LPAD(r.id_reparacion, 6, '0'))) as codigo
+            FROM reparaciones r
+            ${whereSql}
+            ORDER BY r.fecha_ingreso DESC
+            LIMIT ? OFFSET ?
+            `,
+            [...params, limit, offset]
+        );
+
+        res.json({ data: rows, total: countRow.total, page, limit });
+    } catch (err) {
+        console.error("Error listando reparaciones:", err);
+        res.status(500).json({ mensaje: "Error al obtener reparaciones" });
+    }
+});
+
+// Obtener detalle de una reparación
+app.get("/reparaciones/:id", async (req, res) => {
+    const { id } = req.params;
+    try {
+        const [rows] = await db.promise().query(
+            `
+            SELECT 
+                r.*,
+                COALESCE(r.codigo, CONCAT('REP-', LPAD(r.id_reparacion, 6, '0'))) as codigo
+            FROM reparaciones r
+            WHERE r.id_reparacion = ?
+            `,
+            [id]
+        );
+        if (!rows || rows.length === 0) return res.status(404).json({ mensaje: "Reparación no encontrada" });
+        res.json(rows[0]);
+    } catch (err) {
+        console.error("Error obteniendo reparación:", err);
+        res.status(500).json({ mensaje: "Error al obtener reparación" });
+    }
+});
+
+// Registrar una reparación
+app.post("/reparaciones", async (req, res) => {
+    const {
+        cliente,
+        telefono,
+        fecha_ingreso,
+        estado,
+        descripcion,
+        tipo_bicicleta,
+        marca,
+        color,
+        observaciones
+    } = req.body;
+
+    if (!cliente || !telefono || !descripcion || !tipo_bicicleta || !marca || !color) {
+        return res.status(400).json({ mensaje: "Faltan campos requeridos" });
+    }
+
+    const estadoFinal = estado || "recibido";
+
+    try {
+        const [result] = await db.promise().query(
+            `
+            INSERT INTO reparaciones 
+                (cliente, telefono, descripcion, estado, fecha_ingreso, tipo_bicicleta, marca, color, observaciones)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `,
+            [
+                cliente,
+                telefono,
+                descripcion,
+                estadoFinal,
+                fecha_ingreso ? new Date(fecha_ingreso) : new Date(),
+                tipo_bicicleta,
+                marca,
+                color,
+                observaciones || null
+            ]
+        );
+
+        const id = result.insertId;
+        const codigo = `REP-${String(id).padStart(6, "0")}`;
+
+        await db.promise().query("UPDATE reparaciones SET codigo = ? WHERE id_reparacion = ? AND (codigo IS NULL OR codigo = '')", [codigo, id]);
+
+        const [rows] = await db.promise().query(
+            `
+            SELECT 
+                r.*,
+                COALESCE(r.codigo, CONCAT('REP-', LPAD(r.id_reparacion, 6, '0'))) as codigo
+            FROM reparaciones r
+            WHERE r.id_reparacion = ?
+            `,
+            [id]
+        );
+
+        res.json({ mensaje: "Reparación registrada", reparacion: rows[0] });
+    } catch (err) {
+        console.error("Error creando reparación:", err);
+        res.status(500).json({ mensaje: "Error al registrar reparación" });
+    }
+});
+
+// Marcar una reparación como entregada (asigna fecha_entrega automáticamente)
+app.put("/reparaciones/:id/entregar", async (req, res) => {
+    const { id } = req.params;
+    try {
+        await db.promise().query(
+            `
+            UPDATE reparaciones
+            SET estado = 'entregado',
+                fecha_entrega = COALESCE(fecha_entrega, NOW())
+            WHERE id_reparacion = ?
+            `,
+            [id]
+        );
+        res.json({ mensaje: "Reparación marcada como entregada" });
+    } catch (err) {
+        console.error("Error entregando reparación:", err);
+        res.status(500).json({ mensaje: "Error al marcar como entregada" });
+    }
 });
 
 /* REGISTRAR VENTA (TRANSACCIONAL) */

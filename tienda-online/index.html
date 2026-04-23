@@ -23,7 +23,7 @@
         const { useState, useEffect, useRef } = React;
 
         function Tienda() {
-            const API_BASE = "http://localhost:3001";
+            const API_BASE = `${window.location.protocol}//${window.location.hostname}:3001`;
             const [productos, setProductos] = useState([]);
             const [carrito, setCarrito] = useState([]);
             const [busqueda, setBusqueda] = useState("");
@@ -1655,7 +1655,7 @@
                                 <h3 className="text-xl font-bold mb-4">Contacto</h3>
                                 <div className="space-y-3 text-sm text-gray-400">
                                     <p><i className="fas fa-phone mr-3 text-green-500"></i>+506 2685-3334</p>
-                                    <p><i className="fas fa-envelope mr-3 text-green-500"></i>https://www.facebook.com/CicloUniversalNicoya</p>
+                                    <p><i className="fas fa-envelope mr-3 text-green-500"></i>www.facebook.com/CicloUniversalNicoya</p>
                                 </div>
                             </div>
                             <div>
